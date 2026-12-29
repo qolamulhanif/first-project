@@ -1,0 +1,839 @@
+<!doctype html>
+<html lang="id">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>EngiConvert — Konverter Satuan Teknik &amp; Energi</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap"
+      rel="stylesheet"
+    />
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script>
+      tailwind.config = {
+        darkMode: 'class',
+        theme: {
+          extend: {
+            fontFamily: {
+              sans: ['Inter', 'system-ui', '-apple-system', 'sans-serif'],
+              mono: ['JetBrains Mono', 'ui-monospace', 'SFMono-Regular', 'monospace'],
+            },
+          },
+        },
+      };
+    </script>
+    <script>
+      (function () {
+        try {
+          var saved = localStorage.getItem('engiconvert-theme');
+          var prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+          if (saved === 'dark' || (!saved && prefersDark)) {
+            document.documentElement.classList.add('dark');
+          }
+        } catch (e) {}
+      })();
+    </script>
+    <style>
+      html {
+        font-family: 'Inter', system-ui, -apple-system, sans-serif;
+      }
+      .font-mono-num {
+        font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+        font-variant-numeric: tabular-nums;
+      }
+    </style>
+    <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+    <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+  </head>
+  <body class="bg-[#FAFAFA] text-[#111827] dark:bg-[#0F1115] dark:text-[#F3F4F6] antialiased">
+    <div id="root"></div>
+
+    <script>
+      (function () {
+        const { useState, useMemo, useEffect, useCallback, useRef } = React;
+        const h = React.createElement;
+
+        // SI / NIST conversion constants (identical to src/lib/conversions.ts)
+        const WATT_PER_HP_MECHANICAL = 745.699872;
+        const WATT_PER_BTU_H_IT = 1055.05585262 / 3600;
+        const PA_PER_BAR = 100000;
+        const PA_PER_PSI = 6894.757;
+        const PA_PER_ATM = 101325;
+        const JOULE_PER_KWH = 3600000;
+        const JOULE_PER_EV = 1.602176634e-19;
+
+        const CATEGORIES = {
+          power: {
+            id: 'power',
+            label: 'Daya',
+            defaultValue: '100',
+            group: {
+              id: 'power',
+              label: 'Daya (Power)',
+              baseUnitSymbol: 'W',
+              defaultFrom: 'kW',
+              defaultTo: 'HP',
+              allowNegative: false,
+              units: [
+                { id: 'W', symbol: 'W', name: 'Watt', toBase: 1, nistNote: 'Satuan dasar SI (1 W = 1 J/s)' },
+                { id: 'kW', symbol: 'kW', name: 'Kilowatt', toBase: 1000, nistNote: '1 kW = 1,000 W (eksak)' },
+                { id: 'MW', symbol: 'MW', name: 'Megawatt', toBase: 1000000, nistNote: '1 MW = 1,000,000 W (eksak)' },
+                { id: 'HP', symbol: 'HP', name: 'Horsepower Mekanik', toBase: WATT_PER_HP_MECHANICAL, nistNote: '1 HP = 745.699872 W (NIST)' },
+                { id: 'BTU/h', symbol: 'BTU/h', name: 'BTU per Jam (IT)', toBase: WATT_PER_BTU_H_IT, nistNote: '1 BTU/h = 0.29307107 W (NIST IT)' },
+              ],
+            },
+          },
+          pressure: {
+            id: 'pressure',
+            label: 'Tekanan',
+            defaultValue: '1',
+            group: {
+              id: 'pressure',
+              label: 'Tekanan (Pressure)',
+              baseUnitSymbol: 'Pa',
+              defaultFrom: 'bar',
+              defaultTo: 'psi',
+              allowNegative: false,
+              units: [
+                { id: 'Pa', symbol: 'Pa', name: 'Pascal', toBase: 1, nistNote: 'Satuan dasar SI (1 Pa = 1 N/m²)' },
+                { id: 'kPa', symbol: 'kPa', name: 'Kilopascal', toBase: 1000, nistNote: '1 kPa = 1,000 Pa (eksak)' },
+                { id: 'bar', symbol: 'bar', name: 'Bar', toBase: PA_PER_BAR, nistNote: '1 bar = 100,000 Pa (eksak)' },
+                { id: 'psi', symbol: 'psi', name: 'PSI (lb/in²)', toBase: PA_PER_PSI, nistNote: '1 psi = 6,894.757 Pa (NIST)' },
+                { id: 'atm', symbol: 'atm', name: 'Atmosfer Standar', toBase: PA_PER_ATM, nistNote: '1 atm = 101,325 Pa (eksak SI)' },
+              ],
+            },
+          },
+          temperature: {
+            id: 'temperature',
+            label: 'Suhu',
+            defaultValue: '25',
+            group: {
+              id: 'temperature',
+              label: 'Suhu (Temperature)',
+              baseUnitSymbol: 'K',
+              defaultFrom: 'C',
+              defaultTo: 'K',
+              allowNegative: true,
+              units: [
+                { id: 'C', symbol: '°C', name: 'Celsius', nistNote: 'T(K) = T(°C) + 273.15' },
+                { id: 'K', symbol: 'K', name: 'Kelvin', nistNote: 'Nol mutlak = 0 K (-273.15 °C)' },
+                { id: 'F', symbol: '°F', name: 'Fahrenheit', nistNote: 'T(°F) = T(°C) × 9/5 + 32' },
+              ],
+            },
+          },
+          electrical: {
+            id: 'electrical',
+            label: 'Listrik & Energi',
+            defaultValue: '1',
+            defaultSubgroup: 'energy',
+            subgroups: {
+              energy: {
+                id: 'energy',
+                label: 'Energi',
+                baseUnitSymbol: 'J',
+                defaultFrom: 'kWh',
+                defaultTo: 'J',
+                allowNegative: false,
+                units: [
+                  { id: 'J', symbol: 'J', name: 'Joule', toBase: 1, nistNote: 'Satuan dasar SI (1 J = 1 W·s)' },
+                  { id: 'kWh', symbol: 'kWh', name: 'Kilowatt-jam', toBase: JOULE_PER_KWH, nistNote: '1 kWh = 3,600,000 J (eksak)' },
+                  { id: 'eV', symbol: 'eV', name: 'Electronvolt', toBase: JOULE_PER_EV, nistNote: '1 eV = 1.602176634 × 10⁻¹⁹ J (SI 2019)' },
+                ],
+              },
+              current: {
+                id: 'current',
+                label: 'Arus (mA ↔ A)',
+                baseUnitSymbol: 'A',
+                defaultFrom: 'mA',
+                defaultTo: 'A',
+                allowNegative: false,
+                units: [
+                  { id: 'mA', symbol: 'mA', name: 'Miliampere', toBase: 1e-3, nistNote: '1 A = 1,000 mA (eksak)' },
+                  { id: 'A', symbol: 'A', name: 'Ampere', toBase: 1, nistNote: 'Satuan dasar arus SI' },
+                ],
+              },
+              voltage: {
+                id: 'voltage',
+                label: 'Tegangan (mV ↔ V ↔ kV)',
+                baseUnitSymbol: 'V',
+                defaultFrom: 'kV',
+                defaultTo: 'V',
+                allowNegative: false,
+                units: [
+                  { id: 'mV', symbol: 'mV', name: 'Milivolt', toBase: 1e-3, nistNote: '1 V = 1,000 mV (eksak)' },
+                  { id: 'V', symbol: 'V', name: 'Volt', toBase: 1, nistNote: 'Satuan turunan SI (1 V = 1 W/A)' },
+                  { id: 'kV', symbol: 'kV', name: 'Kilovolt', toBase: 1000, nistNote: '1 kV = 1,000 V (eksak)' },
+                ],
+              },
+            },
+          },
+        };
+
+        const CATEGORY_ORDER = ['power', 'pressure', 'temperature', 'electrical'];
+        const SUBGROUP_ORDER = ['energy', 'current', 'voltage'];
+
+        function getActiveGroup(categoryId, sub) {
+          const cat = CATEGORIES[categoryId];
+          return cat.subgroups ? cat.subgroups[sub] || cat.subgroups.energy : cat.group;
+        }
+
+        function getUnitById(group, id) {
+          return group.units.find((u) => u.id === id) || group.units[0];
+        }
+
+        function sanitizeNumericInput(raw, allowNegative) {
+          if (!raw) return '';
+          let res = '';
+          let hasDot = false;
+          for (let i = 0; i < raw.length; i++) {
+            const ch = raw[i];
+            if (ch >= '0' && ch <= '9') res += ch;
+            else if (ch === '.' && !hasDot) {
+              hasDot = true;
+              res += ch;
+            } else if (ch === '-' && allowNegative && res.length === 0) res += ch;
+          }
+          return res;
+        }
+
+        function parseSafeNumber(raw) {
+          const t = raw.trim();
+          if (!t || t === '-' || t === '.' || t === '-.') return null;
+          const n = Number(t);
+          if (!Number.isFinite(n)) return null;
+          return Object.is(n, -0) || n === 0 ? 0 : n;
+        }
+
+        function convertTemperature(value, fromId, toId) {
+          if (!Number.isFinite(value) || fromId === toId) return value;
+          if (fromId === 'C' && toId === 'K') return value + 273.15;
+          if (fromId === 'K' && toId === 'C') return value - 273.15;
+          if (fromId === 'C' && toId === 'F') return (value * 9) / 5 + 32;
+          if (fromId === 'F' && toId === 'C') return ((value - 32) * 5) / 9;
+          if (fromId === 'K' && toId === 'F') return ((value - 273.15) * 9) / 5 + 32;
+          if (fromId === 'F' && toId === 'K') return ((value - 32) * 5) / 9 + 273.15;
+          return value;
+        }
+
+        function convertValue(value, fromId, toId, group) {
+          if (value === null || !Number.isFinite(value)) return null;
+          if (group.id === 'temperature') {
+            const res = convertTemperature(value, fromId, toId);
+            if (!Number.isFinite(res)) return null;
+            if (Object.is(res, -0) || (Math.abs(value) > 1e-6 && Math.abs(res) < 1e-11) || Math.abs(res) < 1e-15) {
+              return 0;
+            }
+            return res;
+          }
+          const fromUnit = getUnitById(group, fromId);
+          const toUnit = getUnitById(group, toId);
+          if (fromUnit.id === toUnit.id) return value;
+          const res = (value * fromUnit.toBase) / toUnit.toBase;
+          if (!Number.isFinite(res)) return null;
+          return Object.is(res, -0) ? 0 : res;
+        }
+
+        function validateTemperature(value, unitId, group) {
+          if (group.id !== 'temperature' || value === null) return { isBelowAbsoluteZero: false, message: null };
+          const k = convertTemperature(value, unitId, 'K');
+          if (k < -1e-9) {
+            if (unitId === 'K') {
+              return { isBelowAbsoluteZero: true, message: 'Peringatan: Suhu Kelvin kurang dari 0 K (di bawah nol mutlak secara fisika).' };
+            }
+            if (unitId === 'C') {
+              return { isBelowAbsoluteZero: true, message: 'Peringatan: Suhu di bawah nol mutlak (-273.15 °C / 0 K).' };
+            }
+            return { isBelowAbsoluteZero: true, message: 'Peringatan: Suhu di bawah nol mutlak (-459.67 °F / 0 K).' };
+          }
+          return { isBelowAbsoluteZero: false, message: null };
+        }
+
+        function addCommas(str) {
+          const neg = str.startsWith('-');
+          const u = neg ? str.slice(1) : str;
+          const parts = u.split('.');
+          const intFmt = parts[0].replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+          const joined = parts[1] !== undefined ? intFmt + '.' + parts[1] : intFmt;
+          return neg ? '-' + joined : joined;
+        }
+
+        function formatEngineeringNumber(value, precision) {
+          if (value === null || !Number.isFinite(value)) return { display: '-', copyValue: '', autoScientific: false };
+          const norm = Object.is(value, -0) || value === 0 ? 0 : value;
+          const abs = Math.abs(norm);
+          if (norm === 0) return { display: '0', copyValue: '0', autoScientific: false };
+          if (precision === 'sci') {
+            const sci = norm.toExponential(4);
+            return { display: sci, copyValue: sci, autoScientific: false };
+          }
+          const dec = precision === '2' ? 2 : 4;
+          if (abs < Math.pow(10, -dec) || abs >= 1e12) {
+            const sci = norm.toExponential(4);
+            return { display: sci, copyValue: sci, autoScientific: true };
+          }
+          const rounded = Number(norm.toFixed(dec));
+          const clean = Object.is(rounded, -0) ? 0 : rounded;
+          const isInt = Math.abs(clean - Math.round(clean)) < 1e-12;
+          const rawStr = isInt ? String(Math.round(clean)) : clean.toFixed(dec);
+          return { display: addCommas(rawStr), copyValue: rawStr, autoScientific: false };
+        }
+
+        function formatFactor(f) {
+          if (!Number.isFinite(f)) return '-';
+          const abs = Math.abs(f);
+          if (abs === 0) return '0';
+          if (abs < 1e-4 || abs >= 1e9) return f.toExponential(6).replace(/\.?0+e/, 'e');
+          if (Math.abs(f - Math.round(f)) < 1e-10) return addCommas(String(Math.round(f)));
+          if (abs < 1) return Number(f.toPrecision(6)).toString();
+          return addCommas(Number(f.toFixed(4)).toFixed(4).replace(/\.?0+$/, ''));
+        }
+
+        function getConversionFormula(fromId, toId, group, inputVal, outputVal, precision) {
+          const fromUnit = getUnitById(group, fromId);
+          const toUnit = getUnitById(group, toId);
+          if (group.id === 'temperature') {
+            let factorLine = toUnit.symbol + ' = ' + fromUnit.symbol;
+            let appliedLine = null;
+            const inStr = inputVal !== null ? String(inputVal) : null;
+            const outStr = outputVal !== null ? formatEngineeringNumber(outputVal, precision).display : null;
+            if (fromId === 'C' && toId === 'K') {
+              factorLine = 'K = °C + 273.15';
+              if (inStr !== null && outStr !== null) appliedLine = inStr + ' + 273.15 = ' + outStr + ' K';
+            } else if (fromId === 'K' && toId === 'C') {
+              factorLine = '°C = K - 273.15';
+              if (inStr !== null && outStr !== null) appliedLine = inStr + ' - 273.15 = ' + outStr + ' °C';
+            } else if (fromId === 'C' && toId === 'F') {
+              factorLine = '°F = (°C × 9/5) + 32';
+              if (inStr !== null && outStr !== null) appliedLine = '(' + inStr + ' × 1.8) + 32 = ' + outStr + ' °F';
+            } else if (fromId === 'F' && toId === 'C') {
+              factorLine = '°C = (°F - 32) × 5/9';
+              if (inStr !== null && outStr !== null) appliedLine = '(' + inStr + ' - 32) × 5/9 = ' + outStr + ' °C';
+            } else if (fromId === 'K' && toId === 'F') {
+              factorLine = '°F = (K - 273.15) × 9/5 + 32';
+              if (inStr !== null && outStr !== null) appliedLine = '(' + inStr + ' - 273.15) × 1.8 + 32 = ' + outStr + ' °F';
+            } else if (fromId === 'F' && toId === 'K') {
+              factorLine = 'K = (°F - 32) × 5/9 + 273.15';
+              if (inStr !== null && outStr !== null) appliedLine = '(' + inStr + ' - 32) × 5/9 + 273.15 = ' + outStr + ' K';
+            } else if (inStr !== null && outStr !== null) {
+              appliedLine = inStr + ' ' + fromUnit.symbol + ' = ' + outStr + ' ' + toUnit.symbol;
+            }
+            return { factorLine, appliedLine, referenceNote: 'Standar SI/ITS-90: 0 °C = 273.15 K (eksak)' };
+          }
+          const ratio = fromUnit.toBase / toUnit.toBase;
+          const factorLine =
+            fromUnit.id === toUnit.id
+              ? '1 ' + fromUnit.symbol + ' = 1 ' + toUnit.symbol
+              : '1 ' + fromUnit.symbol + ' = ' + formatFactor(ratio) + ' ' + toUnit.symbol;
+          let appliedLine = null;
+          if (inputVal !== null && outputVal !== null) {
+            const outFmt = formatEngineeringNumber(outputVal, precision).display;
+            const inFmt = addCommas(String(inputVal));
+            appliedLine =
+              fromUnit.id === toUnit.id
+                ? inFmt + ' ' + fromUnit.symbol + ' = ' + outFmt + ' ' + toUnit.symbol
+                : inFmt + ' × ' + formatFactor(ratio) + ' = ' + outFmt + ' ' + toUnit.symbol;
+          }
+          const notes = [];
+          if (fromUnit.nistNote && fromUnit.id !== group.baseUnitSymbol) notes.push(fromUnit.nistNote);
+          if (toUnit.nistNote && toUnit.id !== group.baseUnitSymbol && toUnit.id !== fromUnit.id) notes.push(toUnit.nistNote);
+          return {
+            factorLine,
+            appliedLine,
+            referenceNote: notes.length ? 'SI / NIST: ' + notes.join(' | ') : 'SI / NIST: ' + fromUnit.nistNote,
+          };
+        }
+
+        // Minimalist crisp SVG icon helper
+        function SvgIcon(props) {
+          return h(
+            'svg',
+            {
+              width: props.size || 14,
+              height: props.size || 14,
+              viewBox: '0 0 24 24',
+              fill: 'none',
+              stroke: 'currentColor',
+              strokeWidth: props.strokeWidth || 1.75,
+              strokeLinecap: 'round',
+              strokeLinejoin: 'round',
+              className: props.className || 'shrink-0',
+              'aria-hidden': 'true',
+            },
+            props.children
+          );
+        }
+
+        const Icons = {
+          sun: () => h(SvgIcon, null, h('circle', { cx: 12, cy: 12, r: 4 }), h('path', { d: 'M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41' })),
+          moon: () => h(SvgIcon, null, h('path', { d: 'M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z' })),
+          power: () => h(SvgIcon, null, h('polygon', { points: '13 2 3 14 12 14 11 22 21 10 12 10 13 2' })),
+          pressure: () => h(SvgIcon, null, h('path', { d: 'm12 14 4-4' }), h('path', { d: 'M3.34 19a10 10 0 1 1 17.32 0' })),
+          temperature: () => h(SvgIcon, null, h('path', { d: 'M14 4v10.54a4 4 0 1 1-4 0V4a2 2 0 0 1 4 0Z' })),
+          electrical: () => h(SvgIcon, null, h('path', { d: 'M12 22v-5' }), h('path', { d: 'M9 8V2' }), h('path', { d: 'M15 8V2' }), h('path', { d: 'M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8Z' })),
+          swap: () => h(SvgIcon, { size: 16 }, h('path', { d: 'M8 3 4 7l4 4' }), h('path', { d: 'M4 7h16' }), h('path', { d: 'm16 21 4-4-4-4' }), h('path', { d: 'M20 17H4' })),
+          reset: () => h(SvgIcon, { size: 12 }, h('path', { d: 'M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8' }), h('path', { d: 'M3 3v5h5' })),
+          copy: () => h(SvgIcon, null, h('rect', { width: 14, height: 14, x: 8, y: 8, rx: 2, ry: 2 }), h('path', { d: 'M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2' })),
+          check: (cls) => h(SvgIcon, { className: cls || 'shrink-0', strokeWidth: 2.2 }, h('path', { d: 'M20 6 9 17l-5-5' })),
+          warn: () => h(SvgIcon, { size: 16, className: 'shrink-0 mt-0.5' }, h('path', { d: 'm21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z' }), h('path', { d: 'M12 9v4' }), h('path', { d: 'M12 17h.01' })),
+        };
+
+        function App() {
+          const [isDark, setIsDark] = useState(() => document.documentElement.classList.contains('dark'));
+          const [categoryId, setCategoryId] = useState('power');
+          const [electricalSubgroup, setElectricalSubgroup] = useState('energy');
+          const [precision, setPrecision] = useState('4');
+
+          const activeGroup = useMemo(() => getActiveGroup(categoryId, electricalSubgroup), [categoryId, electricalSubgroup]);
+
+          const [fromUnitId, setFromUnitId] = useState(activeGroup.defaultFrom);
+          const [toUnitId, setToUnitId] = useState(activeGroup.defaultTo);
+          const [rawInput, setRawInput] = useState(CATEGORIES.power.defaultValue);
+          const [activeSide, setActiveSide] = useState('from');
+          const [toast, setToast] = useState(null);
+          const [copiedMain, setCopiedMain] = useState(false);
+          const [copiedRow, setCopiedRow] = useState(null);
+          const timerRef = useRef(null);
+
+          useEffect(() => {
+            document.documentElement.classList.toggle('dark', isDark);
+            try { localStorage.setItem('engiconvert-theme', isDark ? 'dark' : 'light'); } catch (e) {}
+          }, [isDark]);
+
+          const showToast = useCallback((msg) => {
+            setToast(msg);
+            if (timerRef.current) clearTimeout(timerRef.current);
+            timerRef.current = setTimeout(() => {
+              setToast(null);
+              setCopiedMain(false);
+              setCopiedRow(null);
+            }, 1800);
+          }, []);
+
+          const copyText = useCallback(async (text, cb) => {
+            if (!text) return;
+            try {
+              await navigator.clipboard.writeText(text);
+            } catch (e) {
+              const ta = document.createElement('textarea');
+              ta.value = text;
+              ta.style.position = 'fixed';
+              ta.style.opacity = '0';
+              document.body.appendChild(ta);
+              ta.select();
+              document.execCommand('copy');
+              document.body.removeChild(ta);
+            }
+            if (cb) cb();
+            showToast('Tersalin!');
+          }, [showToast]);
+
+          const parsedActive = useMemo(() => parseSafeNumber(rawInput), [rawInput]);
+          const fromNumeric = useMemo(() => (activeSide === 'from' ? parsedActive : convertValue(parsedActive, toUnitId, fromUnitId, activeGroup)), [activeSide, parsedActive, fromUnitId, toUnitId, activeGroup]);
+          const toNumeric = useMemo(() => (activeSide === 'to' ? parsedActive : convertValue(parsedActive, fromUnitId, toUnitId, activeGroup)), [activeSide, parsedActive, fromUnitId, toUnitId, activeGroup]);
+          const fromFormatted = useMemo(() => formatEngineeringNumber(fromNumeric, precision), [fromNumeric, precision]);
+          const toFormatted = useMemo(() => formatEngineeringNumber(toNumeric, precision), [toNumeric, precision]);
+
+          const fromDisplayValue = activeSide === 'from' ? rawInput : fromFormatted.display === '-' ? '' : fromFormatted.display;
+          const toDisplayValue = activeSide === 'to' ? rawInput : toFormatted.display === '-' ? '' : toFormatted.display;
+
+          const tempValidation = useMemo(() => validateTemperature(parsedActive, activeSide === 'from' ? fromUnitId : toUnitId, activeGroup), [parsedActive, activeSide, fromUnitId, toUnitId, activeGroup]);
+          const formula = useMemo(() => activeSide === 'from'
+            ? getConversionFormula(fromUnitId, toUnitId, activeGroup, fromNumeric, toNumeric, precision)
+            : getConversionFormula(toUnitId, fromUnitId, activeGroup, toNumeric, fromNumeric, precision),
+            [activeSide, fromUnitId, toUnitId, activeGroup, fromNumeric, toNumeric, precision]);
+
+          const fromUnit = getUnitById(activeGroup, fromUnitId);
+          const toUnit = getUnitById(activeGroup, toUnitId);
+          const refSourceId = activeSide === 'from' ? fromUnitId : toUnitId;
+          const refTargetId = activeSide === 'from' ? toUnitId : fromUnitId;
+          const refSourceUnit = getUnitById(activeGroup, refSourceId);
+          const refSourceFmt = formatEngineeringNumber(parsedActive, precision);
+
+          return h(
+            'div',
+            { className: 'min-h-screen bg-[#FAFAFA] dark:bg-[#0F1115] text-[#111827] dark:text-[#F3F4F6] transition-colors' },
+            h(
+              'div',
+              { className: 'max-w-[720px] mx-auto px-4 py-4 sm:py-6' },
+              // Header
+              h(
+                'header',
+                { className: 'flex items-center justify-between pb-4 mb-4 border-b border-[#E5E7EB] dark:border-[#272A30]' },
+                h(
+                  'div',
+                  { className: 'flex items-center gap-2.5' },
+                  h('span', { className: 'inline-flex h-6 w-6 items-center justify-center rounded-md bg-[#1D4ED8] text-[11px] font-mono font-semibold text-white tracking-tight' }, 'EC'),
+                  h(
+                    'div',
+                    { className: 'flex items-baseline gap-2' },
+                    h('h1', { className: 'text-[15px] font-semibold tracking-tight' }, 'EngiConvert'),
+                    h('span', { className: 'hidden sm:inline-block rounded border border-[#E5E7EB] dark:border-[#272A30] bg-[#FFFFFF] dark:bg-[#161920] px-1.5 py-0.5 text-[10px] font-mono font-medium text-[#6B7280] dark:text-[#9CA3AF]' }, 'SI / NIST')
+                  )
+                ),
+                h(
+                  'button',
+                  {
+                    type: 'button',
+                    onClick: () => setIsDark((p) => !p),
+                    className: 'inline-flex items-center gap-1.5 rounded-md border border-[#E5E7EB] dark:border-[#272A30] bg-[#FFFFFF] dark:bg-[#161920] px-2.5 py-1.5 text-xs font-medium text-[#374151] dark:text-[#D1D5DB] hover:bg-[#F3F4F6] dark:hover:bg-[#1F242D] transition-colors cursor-pointer',
+                  },
+                  isDark ? Icons.sun() : Icons.moon(),
+                  h('span', null, isDark ? 'Terang' : 'Gelap')
+                )
+              ),
+
+              // Category Tabs
+              h(
+                'nav',
+                { role: 'tablist', 'aria-label': 'Kategori Satuan', className: 'grid grid-cols-2 sm:grid-cols-4 gap-1.5 p-1 rounded-lg border border-[#E5E7EB] dark:border-[#272A30] bg-[#FFFFFF] dark:bg-[#161920] mb-4' },
+                CATEGORY_ORDER.map((id) => {
+                  const active = categoryId === id;
+                  return h(
+                    'button',
+                    {
+                      key: id,
+                      type: 'button',
+                      role: 'tab',
+                      'aria-selected': active,
+                      onClick: () => {
+                        if (id === categoryId) return;
+                        const nextSub = id === 'electrical' ? electricalSubgroup : 'energy';
+                        const g = getActiveGroup(id, nextSub);
+                        setCategoryId(id);
+                        setFromUnitId(g.defaultFrom);
+                        setToUnitId(g.defaultTo);
+                        setRawInput(CATEGORIES[id].defaultValue);
+                        setActiveSide('from');
+                      },
+                      className: 'flex items-center justify-center gap-1.5 rounded-md px-2.5 py-2 text-xs sm:text-[13px] font-medium transition-colors cursor-pointer ' +
+                        (active ? 'bg-[#1D4ED8] text-white' : 'text-[#4B5563] dark:text-[#9CA3AF] hover:text-[#111827] dark:hover:text-[#F3F4F6] hover:bg-[#F3F4F6] dark:hover:bg-[#1E222B]'),
+                    },
+                    Icons[id](),
+                    h('span', { className: 'truncate' }, CATEGORIES[id].label)
+                  );
+                })
+              ),
+
+              // Main Converter Card
+              h(
+                'section',
+                { className: 'rounded-lg border border-[#E5E7EB] dark:border-[#272A30] bg-[#FFFFFF] dark:bg-[#161920] p-4 sm:p-5 mb-4' },
+                categoryId === 'electrical' &&
+                  h(
+                    'div',
+                    { className: 'flex flex-wrap items-center gap-1.5 pb-3.5 mb-3.5 border-b border-[#E5E7EB] dark:border-[#272A30]' },
+                    h('span', { className: 'text-[11px] font-medium uppercase tracking-wider text-[#6B7280] dark:text-[#9CA3AF] mr-1' }, 'Besaran:'),
+                    SUBGROUP_ORDER.map((subId) => {
+                      const sub = CATEGORIES.electrical.subgroups[subId];
+                      const active = electricalSubgroup === subId;
+                      return h(
+                        'button',
+                        {
+                          key: subId,
+                          type: 'button',
+                          onClick: () => {
+                            if (subId === electricalSubgroup) return;
+                            const g = getActiveGroup('electrical', subId);
+                            setElectricalSubgroup(subId);
+                            setFromUnitId(g.defaultFrom);
+                            setToUnitId(g.defaultTo);
+                            setRawInput('1');
+                            setActiveSide('from');
+                          },
+                          className: 'rounded-md border px-2.5 py-1 text-xs font-medium transition-colors cursor-pointer ' +
+                            (active
+                              ? 'border-[#1D4ED8] bg-[#EFF6FF] text-[#1D4ED8] dark:border-[#3B82F6] dark:bg-[#1D4ED8]/15 dark:text-[#93C5FD]'
+                              : 'border-[#E5E7EB] dark:border-[#272A30] text-[#4B5563] dark:text-[#9CA3AF] hover:text-[#111827] dark:hover:text-[#F3F4F6]'),
+                        },
+                        sub.label
+                      );
+                    })
+                  ),
+
+                // Utility row
+                h(
+                  'div',
+                  { className: 'flex flex-wrap items-center justify-between gap-2 mb-4' },
+                  h(
+                    'div',
+                    { className: 'flex items-center gap-2' },
+                    h('h2', { className: 'text-xs font-semibold uppercase tracking-wider text-[#4B5563] dark:text-[#9CA3AF]' }, activeGroup.label),
+                    toFormatted.autoScientific && precision !== 'sci' &&
+                      h('span', { className: 'rounded border border-[#E5E7EB] dark:border-[#272A30] bg-[#F9FAFB] dark:bg-[#12151B] px-1.5 py-0.5 text-[10px] font-mono text-[#6B7280] dark:text-[#9CA3AF]' }, 'Auto-Sci')
+                  ),
+                  h(
+                    'div',
+                    { className: 'flex items-center gap-2' },
+                    h(
+                      'div',
+                      { className: 'inline-flex rounded-md border border-[#E5E7EB] dark:border-[#272A30] bg-[#FAFAFA] dark:bg-[#0F1115] p-0.5' },
+                      [
+                        { id: '2', label: '2 Des' },
+                        { id: '4', label: '4 Des' },
+                        { id: 'sci', label: 'Ilmiah' },
+                      ].map((opt) =>
+                        h(
+                          'button',
+                          {
+                            key: opt.id,
+                            type: 'button',
+                            onClick: () => setPrecision(opt.id),
+                            className: 'rounded px-2 py-1 text-[11px] font-medium transition-colors cursor-pointer ' +
+                              (precision === opt.id
+                                ? 'bg-[#FFFFFF] dark:bg-[#222732] text-[#111827] dark:text-[#F3F4F6] border border-[#E5E7EB] dark:border-[#333945]'
+                                : 'border border-transparent text-[#6B7280] dark:text-[#9CA3AF] hover:text-[#111827] dark:hover:text-[#F3F4F6]'),
+                          },
+                          opt.label
+                        )
+                      )
+                    ),
+                    h(
+                      'button',
+                      {
+                        type: 'button',
+                        onClick: () => { setRawInput(''); setActiveSide('from'); },
+                        className: 'inline-flex items-center gap-1 rounded-md border border-[#E5E7EB] dark:border-[#272A30] bg-[#FFFFFF] dark:bg-[#161920] px-2.5 py-1.5 text-[11px] font-medium text-[#4B5563] dark:text-[#D1D5DB] hover:bg-[#F3F4F6] dark:hover:bg-[#1F242D] transition-colors cursor-pointer',
+                      },
+                      Icons.reset(),
+                      h('span', null, 'Reset')
+                    )
+                  )
+                ),
+
+                // Input / Swap / Output
+                h(
+                  'div',
+                  { className: 'grid grid-cols-1 sm:grid-cols-[1fr_auto_1fr] gap-3 items-end' },
+                  // FROM
+                  h(
+                    'div',
+                    { className: 'flex flex-col gap-1.5' },
+                    h(
+                      'div',
+                      { className: 'flex items-center justify-between' },
+                      h('label', { htmlFor: 'input-from', className: 'text-[11px] font-semibold uppercase tracking-wider text-[#6B7280] dark:text-[#9CA3AF]' }, 'Dari'),
+                      h('span', { className: 'text-[11px] font-mono text-[#6B7280] dark:text-[#9CA3AF]' }, fromUnit.symbol)
+                    ),
+                    h(
+                      'select',
+                      {
+                        value: fromUnitId,
+                        onChange: (e) => setFromUnitId(e.target.value),
+                        className: 'w-full rounded-md border border-[#E5E7EB] dark:border-[#272A30] bg-[#FAFAFA] dark:bg-[#0F1115] px-2.5 py-2 text-xs font-medium text-[#111827] dark:text-[#F3F4F6] focus:outline-none focus:border-[#1D4ED8] dark:focus:border-[#3B82F6] cursor-pointer',
+                      },
+                      activeGroup.units.map((u) => h('option', { key: u.id, value: u.id }, u.name + ' (' + u.symbol + ')'))
+                    ),
+                    h('input', {
+                      id: 'input-from',
+                      type: 'text',
+                      inputMode: 'decimal',
+                      autoComplete: 'off',
+                      spellCheck: false,
+                      placeholder: '0',
+                      value: fromDisplayValue,
+                      onChange: (e) => {
+                        setActiveSide('from');
+                        setRawInput(sanitizeNumericInput(e.target.value, activeGroup.allowNegative));
+                      },
+                      className: 'w-full rounded-md border px-3 py-2.5 text-xl sm:text-2xl font-mono-num font-medium bg-[#FFFFFF] dark:bg-[#0F1115] text-[#111827] dark:text-[#F9FAFB] placeholder:text-[#9CA3AF] dark:placeholder:text-[#4B5563] focus:outline-none transition-colors ' +
+                        (tempValidation.isBelowAbsoluteZero && activeSide === 'from'
+                          ? 'border-[#DC2626] dark:border-[#EF4444]'
+                          : activeSide === 'from'
+                            ? 'border-[#1D4ED8] dark:border-[#3B82F6]'
+                            : 'border-[#E5E7EB] dark:border-[#272A30] focus:border-[#1D4ED8] dark:focus:border-[#3B82F6]'),
+                    })
+                  ),
+
+                  // SWAP
+                  h(
+                    'div',
+                    { className: 'flex justify-center sm:pb-1' },
+                    h(
+                      'button',
+                      {
+                        type: 'button',
+                        title: 'Tukar satuan asal dan tujuan',
+                        'aria-label': 'Tukar satuan (Swap)',
+                        onClick: () => {
+                          setFromUnitId(toUnitId);
+                          setToUnitId(fromUnitId);
+                          setActiveSide('from');
+                        },
+                        className: 'inline-flex h-10 w-full sm:w-10 items-center justify-center gap-1.5 rounded-md border border-[#E5E7EB] dark:border-[#272A30] bg-[#FAFAFA] dark:bg-[#0F1115] text-[#374151] dark:text-[#D1D5DB] hover:border-[#1D4ED8] hover:text-[#1D4ED8] dark:hover:border-[#3B82F6] dark:hover:text-[#93C5FD] transition-colors cursor-pointer',
+                      },
+                      Icons.swap(),
+                      h('span', { className: 'sm:hidden text-xs font-medium' }, 'Tukar Satuan')
+                    )
+                  ),
+
+                  // TO
+                  h(
+                    'div',
+                    { className: 'flex flex-col gap-1.5' },
+                    h(
+                      'div',
+                      { className: 'flex items-center justify-between' },
+                      h('label', { htmlFor: 'input-to', className: 'text-[11px] font-semibold uppercase tracking-wider text-[#6B7280] dark:text-[#9CA3AF]' }, 'Ke'),
+                      h('span', { className: 'text-[11px] font-mono text-[#6B7280] dark:text-[#9CA3AF]' }, toUnit.symbol)
+                    ),
+                    h(
+                      'select',
+                      {
+                        value: toUnitId,
+                        onChange: (e) => setToUnitId(e.target.value),
+                        className: 'w-full rounded-md border border-[#E5E7EB] dark:border-[#272A30] bg-[#FAFAFA] dark:bg-[#0F1115] px-2.5 py-2 text-xs font-medium text-[#111827] dark:text-[#F3F4F6] focus:outline-none focus:border-[#1D4ED8] dark:focus:border-[#3B82F6] cursor-pointer',
+                      },
+                      activeGroup.units.map((u) => h('option', { key: u.id, value: u.id }, u.name + ' (' + u.symbol + ')'))
+                    ),
+                    h(
+                      'div',
+                      { className: 'relative flex items-stretch' },
+                      h('input', {
+                        id: 'input-to',
+                        type: 'text',
+                        inputMode: 'decimal',
+                        autoComplete: 'off',
+                        spellCheck: false,
+                        placeholder: '-',
+                        value: toDisplayValue,
+                        onChange: (e) => {
+                          setActiveSide('to');
+                          setRawInput(sanitizeNumericInput(e.target.value, activeGroup.allowNegative));
+                        },
+                        className: 'w-full rounded-md border pl-3 pr-11 py-2.5 text-xl sm:text-2xl font-mono-num font-semibold bg-[#F9FAFB] dark:bg-[#12151B] text-[#111827] dark:text-[#F9FAFB] placeholder:text-[#9CA3AF] dark:placeholder:text-[#4B5563] focus:outline-none transition-colors ' +
+                          (tempValidation.isBelowAbsoluteZero && activeSide === 'to'
+                            ? 'border-[#DC2626] dark:border-[#EF4444]'
+                            : activeSide === 'to'
+                              ? 'border-[#1D4ED8] dark:border-[#3B82F6] bg-[#FFFFFF] dark:bg-[#0F1115]'
+                              : 'border-[#E5E7EB] dark:border-[#272A30] focus:border-[#1D4ED8] dark:focus:border-[#3B82F6]'),
+                      }),
+                      h(
+                        'button',
+                        {
+                          type: 'button',
+                          disabled: !toFormatted.copyValue,
+                          title: 'Salin hasil konversi',
+                          'aria-label': 'Salin hasil konversi',
+                          onClick: () => copyText(toFormatted.copyValue, () => { setCopiedMain(true); setCopiedRow(null); }),
+                          className: 'absolute right-1.5 top-1/2 -translate-y-1/2 inline-flex h-8 w-8 items-center justify-center rounded border border-[#E5E7EB] dark:border-[#272A30] bg-[#FFFFFF] dark:bg-[#161920] text-[#4B5563] dark:text-[#D1D5DB] hover:border-[#1D4ED8] hover:text-[#1D4ED8] dark:hover:border-[#3B82F6] dark:hover:text-[#93C5FD] disabled:opacity-40 disabled:cursor-not-allowed transition-colors cursor-pointer',
+                        },
+                        copiedMain ? Icons.check('text-[#1D4ED8] dark:text-[#60A5FA]') : Icons.copy()
+                      )
+                    )
+                  )
+                ),
+
+                // Absolute Zero Warning
+                tempValidation.isBelowAbsoluteZero &&
+                  h(
+                    'div',
+                    { role: 'alert', className: 'mt-3 flex items-start gap-2 rounded-md border border-[#FCA5A5] dark:border-[#7F1D1D] bg-[#FEF2F2] dark:bg-[#2A1215] px-3 py-2 text-xs text-[#991B1B] dark:text-[#FCA5A5]' },
+                    Icons.warn(),
+                    h('span', null, tempValidation.message)
+                  ),
+
+                // Formula Strip
+                h(
+                  'div',
+                  { className: 'mt-4 rounded-md border border-[#E5E7EB] dark:border-[#272A30] bg-[#F9FAFB] dark:bg-[#12151B] px-3.5 py-2.5' },
+                  h(
+                    'div',
+                    { className: 'flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1.5' },
+                    h(
+                      'div',
+                      { className: 'flex items-baseline gap-2 min-w-0' },
+                      h('span', { className: 'shrink-0 text-[10px] font-semibold uppercase tracking-wider text-[#1D4ED8] dark:text-[#60A5FA]' }, 'Rumus'),
+                      h('span', { className: 'font-mono-num text-xs sm:text-[13px] font-medium truncate' }, formula.factorLine)
+                    ),
+                    formula.appliedLine &&
+                      h('span', { className: 'font-mono-num text-[11px] sm:text-xs text-[#4B5563] dark:text-[#9CA3AF] truncate' }, formula.appliedLine)
+                  ),
+                  h('div', { className: 'mt-1.5 pt-1.5 border-t border-[#E5E7EB] dark:border-[#22262E] text-[11px] text-[#6B7280] dark:text-[#8B93A1] font-mono' }, formula.referenceNote)
+                )
+              ),
+
+              // Quick Reference Table
+              h(
+                'section',
+                { className: 'rounded-lg border border-[#E5E7EB] dark:border-[#272A30] bg-[#FFFFFF] dark:bg-[#161920] overflow-hidden' },
+                h(
+                  'div',
+                  { className: 'flex items-center justify-between px-4 py-2.5 border-b border-[#E5E7EB] dark:border-[#272A30] bg-[#F9FAFB] dark:bg-[#12151B]' },
+                  h('h3', { className: 'text-xs font-semibold uppercase tracking-wider text-[#4B5563] dark:text-[#9CA3AF]' }, 'Konversi Cepat — Semua Satuan'),
+                  h('span', { className: 'font-mono-num text-xs text-[#6B7280] dark:text-[#9CA3AF]' }, (parsedActive !== null ? refSourceFmt.display : '-') + ' ' + refSourceUnit.symbol)
+                ),
+                h(
+                  'div',
+                  { className: 'divide-y divide-[#E5E7EB] dark:divide-[#272A30]' },
+                  activeGroup.units.map((u) => {
+                    const conv = convertValue(parsedActive, refSourceId, u.id, activeGroup);
+                    const fmt = formatEngineeringNumber(conv, precision);
+                    const isSource = u.id === refSourceId;
+                    const isTarget = u.id === refTargetId;
+                    const isCopied = copiedRow === u.id;
+                    return h(
+                      'div',
+                      {
+                        key: u.id,
+                        className: 'flex items-center justify-between gap-3 px-4 py-2.5 text-sm transition-colors ' +
+                          (isTarget ? 'bg-[#EFF6FF]/60 dark:bg-[#1D4ED8]/10' : 'hover:bg-[#FAFAFA] dark:hover:bg-[#1A1E27]'),
+                      },
+                      h(
+                        'button',
+                        {
+                          type: 'button',
+                          onClick: () => (activeSide === 'from' ? setToUnitId(u.id) : setFromUnitId(u.id)),
+                          className: 'flex items-center gap-2 text-left min-w-0 cursor-pointer group',
+                        },
+                        h(
+                          'span',
+                          {
+                            className: 'inline-flex w-14 shrink-0 justify-center rounded border px-1.5 py-0.5 text-[11px] font-mono font-medium ' +
+                              (isTarget
+                                ? 'border-[#1D4ED8] text-[#1D4ED8] dark:border-[#3B82F6] dark:text-[#93C5FD] bg-[#FFFFFF] dark:bg-[#161920]'
+                                : isSource
+                                  ? 'border-[#D1D5DB] dark:border-[#374151] text-[#111827] dark:text-[#F3F4F6] bg-[#F3F4F6] dark:bg-[#1E222B]'
+                                  : 'border-[#E5E7EB] dark:border-[#272A30] text-[#4B5563] dark:text-[#9CA3AF] bg-[#FAFAFA] dark:bg-[#0F1115]'),
+                          },
+                          u.symbol
+                        ),
+                        h('span', { className: 'truncate text-xs sm:text-[13px] font-medium text-[#374151] dark:text-[#D1D5DB] group-hover:text-[#1D4ED8] dark:group-hover:text-[#93C5FD]' }, u.name),
+                        isSource && h('span', { className: 'hidden sm:inline text-[10px] font-medium uppercase tracking-wider text-[#6B7280] dark:text-[#8B93A1]' }, 'Asal')
+                      ),
+                      h(
+                        'div',
+                        { className: 'flex items-center gap-2.5 shrink-0' },
+                        h('span', { className: 'font-mono-num text-xs sm:text-sm text-right ' + (isTarget ? 'font-semibold text-[#1D4ED8] dark:text-[#93C5FD]' : 'font-medium') }, fmt.display),
+                        h(
+                          'button',
+                          {
+                            type: 'button',
+                            disabled: !fmt.copyValue,
+                            onClick: () => copyText(fmt.copyValue, () => { setCopiedRow(u.id); setCopiedMain(false); }),
+                            className: 'inline-flex h-7 w-7 items-center justify-center rounded border border-transparent text-[#6B7280] dark:text-[#8B93A1] hover:border-[#E5E7EB] dark:hover:border-[#272A30] hover:bg-[#FFFFFF] dark:hover:bg-[#161920] disabled:opacity-30 cursor-pointer',
+                          },
+                          isCopied ? Icons.check('text-[#1D4ED8] dark:text-[#60A5FA]') : Icons.copy()
+                        )
+                      )
+                    );
+                  })
+                )
+              )
+            ),
+            toast &&
+              h(
+                'div',
+                { role: 'status', className: 'fixed bottom-5 right-5 z-50 flex items-center gap-2 rounded-md border border-[#111827] dark:border-[#374151] bg-[#111827] dark:bg-[#1F242D] px-3 py-2 text-xs font-medium text-white' },
+                Icons.check('text-[#60A5FA]'),
+                h('span', null, toast)
+              )
+          );
+        }
+
+        ReactDOM.createRoot(document.getElementById('root')).render(h(App));
+      })();
+    </script>
+  </body>
+</html>
